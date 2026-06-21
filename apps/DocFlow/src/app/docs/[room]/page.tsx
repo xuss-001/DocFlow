@@ -2,12 +2,11 @@
 
 import { useEffect, useState, useRef, Activity } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { Eye } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { toast } from 'sonner';
 import {
   Group,
   Panel,
@@ -32,6 +31,7 @@ import { useEditorHistory } from '@/hooks/useEditorHistory';
 import { useChatStore } from '@/stores/chatStore';
 import { useDocumentPermission } from '@/hooks/useDocumentPermission';
 import { useCollaboration } from '@/hooks/useCollaboration';
+import { useReadOnlyState } from '@/hooks/useReadOnlyState';
 import { useTemplateInsertion } from '@/hooks/useTemplateInsertion';
 
 const AgentEditPanel = dynamic(
@@ -62,8 +62,7 @@ export default function DocumentPage() {
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const chatPanelRef = useRef<PanelImperativeHandle>(null);
   const groupRef = useRef<GroupImperativeHandle>(null);
-  const hasAppliedInitialPermissionRef = useRef(false);
-  const prevPermissionRef = useRef<string | null>(null);
+  const editorRef = useRef<Editor | null>(null);
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
@@ -86,53 +85,13 @@ export default function DocumentPage() {
     serverReadOnly,
     serverPermission,
   } = useCollaboration(documentId, doc, permissionData, currentUser, (readOnly, permission) => {
-    if (editor && !editor.isDestroyed) {
-      const shouldBeReadOnly =
-        forceReadOnly ||
-        readOnly ||
-        permission === 'VIEW' ||
-        permission === 'COMMENT' ||
-        permission === 'NONE';
-      editor.setEditable(!shouldBeReadOnly, false);
-    }
-
-    const prevPermission = prevPermissionRef.current;
-    const isInitial = !hasAppliedInitialPermissionRef.current;
-    const hasChanged = permission !== undefined && permission !== prevPermission;
-
-    if (!isInitial && hasChanged) {
-      const wasEditable =
-        prevPermission !== null &&
-        prevPermission !== 'VIEW' &&
-        prevPermission !== 'COMMENT' &&
-        prevPermission !== 'NONE';
-      const nowReadOnly =
-        readOnly ||
-        permission === 'VIEW' ||
-        permission === 'COMMENT' ||
-        permission === 'NONE';
-
-      if (wasEditable && nowReadOnly) {
-        if (permission === 'NONE') {
-          toast.error('您已失去此文档的访问权限', {
-            description: '文档所有者已撤销您的访问权限',
-          });
-        } else {
-          toast.warning('文档权限已变更', {
-            description: '您现在只能查看此文档，无法继续编辑',
-          });
-        }
-      } else if (!wasEditable && !nowReadOnly) {
-        toast.success('文档权限已变更', {
-          description: '您现在可以编辑此文档了',
-        });
-      }
-    }
-
-    if (permission !== undefined) {
-      prevPermissionRef.current = permission;
-    }
-    hasAppliedInitialPermissionRef.current = true;
+    const shouldBeReadOnly =
+      forceReadOnly ||
+      readOnly ||
+      permission === 'VIEW' ||
+      permission === 'COMMENT' ||
+      permission === 'NONE';
+    editorRef.current?.setEditable(!shouldBeReadOnly, false);
 
     if (
       permission === 'NONE' ||
@@ -144,34 +103,12 @@ export default function DocumentPage() {
     }
   });
 
-  /**
-   * Authoritative read-only flag.
-   * Priority: forceReadOnly > serverReadOnly (server-confirmed) > serverPermission > HTTP fallback.
-   * VIEW and COMMENT both lack edit permission on the backend, so both are treated
-   * as read-only in the fallback.
-   *
-   * Before permission is confirmed (permissionData is null), default to read-only
-   * to avoid SSR hydration flicker where the editor briefly appears editable.
-   */
-  const effectivePermission = serverPermission ?? permissionData?.permission;
-  const isReadOnly =
-    forceReadOnly ||
-    !permissionData ||
-    (serverReadOnly !== null
-      ? serverReadOnly
-      : effectivePermission === 'VIEW' ||
-        effectivePermission === 'COMMENT' ||
-        effectivePermission === 'NONE');
-
-  useEffect(() => {
-    if (
-      permissionData?.permission &&
-      !hasAppliedInitialPermissionRef.current &&
-      prevPermissionRef.current === null
-    ) {
-      prevPermissionRef.current = permissionData.permission;
-    }
-  }, [permissionData?.permission]);
+  const { isReadOnly, effectivePermission } = useReadOnlyState({
+    forceReadOnly,
+    permissionData,
+    serverReadOnly,
+    serverPermission,
+  });
 
   useEditorHistory({
     documentId,
@@ -234,9 +171,15 @@ export default function DocumentPage() {
       immediatelyRender: false,
       shouldRerenderOnTransaction: false,
       onCreate: ({ editor }) => {
-        if (editor && documentId) setEditor(editor, documentId);
+        if (editor && documentId) {
+          setEditor(editor, documentId);
+          editorRef.current = editor;
+        }
       },
-      onDestroy: () => clearEditor(),
+      onDestroy: () => {
+        clearEditor();
+        editorRef.current = null;
+      },
     },
     // isReadOnly is intentionally excluded: permission changes are applied via
     // editor.setEditable() below so the instance is never torn down mid-session.
