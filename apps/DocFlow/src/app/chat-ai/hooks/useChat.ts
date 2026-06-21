@@ -58,11 +58,15 @@ export function useChat(): UseChatResult {
 
   // 用于取消 SSE 连接
   const cancelFnRef = useRef<(() => void) | null>(null);
+  const requestIdRef = useRef(0);
+  const statusRef = useRef<ChatStatus>('idle');
+  const mountedRef = useRef(true);
 
   // 加载会话历史
   const loadConversation = useCallback(
     async (id: string, options?: { cursor?: string; limit?: number }): Promise<boolean> => {
       setStatus('loading');
+      statusRef.current = 'loading';
       setError(null);
 
       const { data, error: apiError } = await ChatAiApi.ConversationDetail(id, options);
@@ -70,6 +74,7 @@ export function useChat(): UseChatResult {
       if (apiError) {
         setError(apiError);
         setStatus('error');
+        statusRef.current = 'error';
         toast({
           variant: 'destructive',
           title: '加载失败',
@@ -92,6 +97,7 @@ export function useChat(): UseChatResult {
       }
 
       setStatus('idle');
+      statusRef.current = 'idle';
 
       return true;
     },
@@ -106,7 +112,12 @@ export function useChat(): UseChatResult {
       config: ModelConfig,
       options?: { onSuccess?: () => void; onError?: (err: any) => void },
     ) => {
-      if (!content.trim() || status === 'streaming') return;
+      if (!content.trim() || statusRef.current === 'streaming') return;
+
+      const reqId = ++requestIdRef.current;
+
+      cancelFnRef.current?.();
+      cancelFnRef.current = null;
 
       // 添加用户消息
       const userMessage: ChatMessage = {
@@ -128,6 +139,9 @@ export function useChat(): UseChatResult {
       setMessages((prev) => [...prev, userMessage, assistantMessage]);
       setStatus('streaming');
       setError(null);
+      statusRef.current = 'streaming';
+
+      const isStale = () => !mountedRef.current || requestIdRef.current !== reqId;
 
       // 构建请求参数（只发送后端当前支持的字段）
       // 新会话时不发送 conversation_id，让后端自动创建
@@ -161,6 +175,7 @@ export function useChat(): UseChatResult {
         const THROTTLE_MS = 5; // 10ms force update interval for smoother perception
 
         const flushBuffer = () => {
+          if (isStale()) return;
           if (!bufferedContent && !bufferedReasoningContent) return;
 
           const contentToAppend = bufferedContent;
@@ -186,11 +201,16 @@ export function useChat(): UseChatResult {
         const cancel = await ChatAiApi.Completions(
           requestData,
           (chunk: StreamChunk) => {
+            if (isStale()) return;
+
             if (chunk.event === 'done') {
               flushBuffer(); // Ensure remaining content is flushed
               setStatus('idle');
+              statusRef.current = 'idle';
               setMessages((prev) =>
-                prev.map((m) => (m.id === assistantMessage.id ? { ...m, isStreaming: false } : m)),
+                prev.map((m) =>
+                  m.id === assistantMessage.id ? { ...m, isStreaming: false } : m,
+                ),
               );
 
               // 触发成功回调
@@ -207,6 +227,7 @@ export function useChat(): UseChatResult {
               const errorMsg = chunk.error || '发生错误';
               setError(errorMsg);
               setStatus('error');
+              statusRef.current = 'error';
               toast({
                 variant: 'destructive',
                 title: 'AI 回复失败',
@@ -256,8 +277,11 @@ export function useChat(): UseChatResult {
             if (chunk.finish_reason) {
               flushBuffer(); // Ensure remaining content is flushed
               setStatus('idle');
+              statusRef.current = 'idle';
               setMessages((prev) =>
-                prev.map((m) => (m.id === assistantMessage.id ? { ...m, isStreaming: false } : m)),
+                prev.map((m) =>
+                  m.id === assistantMessage.id ? { ...m, isStreaming: false } : m,
+                ),
               );
 
               // 触发成功回调
@@ -267,12 +291,15 @@ export function useChat(): UseChatResult {
             }
           },
           (err) => {
+            if (isStale()) return;
+
             console.error('SSE 错误:', err);
             flushBuffer();
 
             const errorMsg = String(err);
             setError(errorMsg);
             setStatus('error');
+            statusRef.current = 'error';
             toast({
               variant: 'destructive',
               title: '连接失败',
@@ -293,14 +320,21 @@ export function useChat(): UseChatResult {
           },
         );
 
+        if (isStale()) {
+          cancel();
+          return;
+        }
+
         cancelFnRef.current = cancel;
       } catch (err: any) {
         // 如果是取消请求导致的错误，直接忽略
         if (err.name === 'AbortError') return;
+        if (isStale()) return;
 
         const errorMsg = String(err);
         setError(errorMsg);
         setStatus('error');
+        statusRef.current = 'error';
         toast({
           variant: 'destructive',
           title: '请求失败',
@@ -320,7 +354,7 @@ export function useChat(): UseChatResult {
         }
       }
     },
-    [conversationId, messages, status],
+    [conversationId, messages],
   );
 
   // 停止生成
@@ -330,6 +364,8 @@ export function useChat(): UseChatResult {
       cancelFnRef.current = null;
     }
 
+    requestIdRef.current++;
+    statusRef.current = 'idle';
     setStatus('idle');
     setMessages((prev) =>
       prev.map((m) =>
@@ -340,6 +376,8 @@ export function useChat(): UseChatResult {
 
   // 清空消息
   const clearMessages = useCallback(() => {
+    requestIdRef.current++;
+    statusRef.current = 'idle';
     setMessages([]);
     setConversationId(null);
     setError(null);
@@ -348,7 +386,11 @@ export function useChat(): UseChatResult {
 
   // 组件卸载时取消 SSE
   useEffect(() => {
+    mountedRef.current = true;
+    statusRef.current = 'idle';
+
     return () => {
+      mountedRef.current = false;
       if (cancelFnRef.current) {
         try {
           cancelFnRef.current();

@@ -881,6 +881,7 @@ export function AgentEditPanel({ documentId, className, onClose }: AgentEditPane
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const skipNextArchiveRef = useRef(false);
 
   // Archive current round data so it's available when phase flips to 'idle'
   const archiveRef = useRef<{
@@ -941,6 +942,23 @@ export function AgentEditPanel({ documentId, className, onClose }: AgentEditPane
     prevPhaseRef.current = phase;
 
     if (phase === 'idle' && prevPhase !== 'idle') {
+      if (skipNextArchiveRef.current) {
+        skipNextArchiveRef.current = false;
+        archiveRef.current = {
+          userMessage: null,
+          intent: null,
+          anchor: null,
+          proposals: [],
+          intentRaw: '',
+          anchorRaw: '',
+          proposalRaw: '',
+          intentThinking: '',
+          anchorThinking: '',
+          proposalThinking: '',
+        };
+        return;
+      }
+
       const snap = archiveRef.current;
       if (!snap.userMessage) return;
 
@@ -1031,8 +1049,9 @@ export function AgentEditPanel({ documentId, className, onClose }: AgentEditPane
   const canSend = !!inputValue.trim() && !isStreaming;
 
   const handleReset = () => {
-    reset();
+    skipNextArchiveRef.current = true;
     setHistory([]);
+    reset();
   };
 
   return (

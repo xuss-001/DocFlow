@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { type Editor } from '@tiptap/react';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -197,6 +197,9 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
   const [isStreaming, setIsStreaming] = useState(false);
 
   const cancelRef = useRef<(() => void) | null>(null);
+  const requestIdRef = useRef(0);
+  const isStreamingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   // ── Ref-based token accumulators + timer-based flush ─────────────────────
   // Token events arrive on every SSE chunk (ms apart). Accumulate in refs and
@@ -210,6 +213,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
 
   const flushTokensToState = useCallback(() => {
     timerRef.current = null;
+    if (!mountedRef.current) return;
     setThinkingRaw(thinkingAccRef.current);
     setIntentRaw(intentAccRef.current);
     setAnchorRaw(anchorAccRef.current);
@@ -233,25 +237,40 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
   const reset = useCallback(() => {
     cancelRef.current?.();
     cancelRef.current = null;
+    requestIdRef.current++;
+    isStreamingRef.current = false;
     flushAndCancelTimer();
     thinkingAccRef.current = '';
     intentAccRef.current = '';
     anchorAccRef.current = '';
     proposalAccRef.current = '';
-    setPhase('idle');
-    setIntent(null);
-    setAnchor(null);
-    setCurrentMessage(null);
-    setThinkingRaw('');
-    setIntentThinking('');
-    setAnchorThinking('');
-    setProposalThinking('');
-    setIntentRaw('');
-    setAnchorRaw('');
-    setProposalRaw('');
-    setPendingProposals([]);
-    setErrorMessage(null);
-    setIsStreaming(false);
+    if (mountedRef.current) {
+      setPhase('idle');
+      setIntent(null);
+      setAnchor(null);
+      setCurrentMessage(null);
+      setThinkingRaw('');
+      setIntentThinking('');
+      setAnchorThinking('');
+      setProposalThinking('');
+      setIntentRaw('');
+      setAnchorRaw('');
+      setProposalRaw('');
+      setPendingProposals([]);
+      setErrorMessage(null);
+      setIsStreaming(false);
+    }
+  }, [flushAndCancelTimer]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+      cancelRef.current?.();
+      cancelRef.current = null;
+      flushAndCancelTimer();
+    };
   }, [flushAndCancelTimer]);
 
   const applyProposalToEditor = useCallback(
@@ -271,122 +290,176 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
 
   const submitEdit = useCallback(
     async (message: string, documentId?: string) => {
-      if (!editor || isStreaming) return;
+      if (!editor || isStreamingRef.current) return;
 
-      reset();
-      setIsStreaming(true);
+      const reqId = ++requestIdRef.current;
+
+      cancelRef.current?.();
+      cancelRef.current = null;
+      flushAndCancelTimer();
+      thinkingAccRef.current = '';
+      intentAccRef.current = '';
+      anchorAccRef.current = '';
+      proposalAccRef.current = '';
+
+      isStreamingRef.current = true;
       setPhase('intent');
+      setIntent(null);
+      setAnchor(null);
       setCurrentMessage(message);
+      setThinkingRaw('');
+      setIntentThinking('');
+      setAnchorThinking('');
+      setProposalThinking('');
+      setIntentRaw('');
+      setAnchorRaw('');
+      setProposalRaw('');
+      setPendingProposals([]);
+      setErrorMessage(null);
+      setIsStreaming(true);
+
+      const isStale = () => !mountedRef.current || requestIdRef.current !== reqId;
 
       const documentContent = editor.getJSON() as Record<string, unknown>;
 
-      const cancel = await streamDocumentEdit(
-        { message, documentContent, documentId },
-        (event) => {
-          switch (event.type) {
-            // ── token chunks ───────────────────────────────────────────────
-            case 'thinking_token':
-              thinkingAccRef.current += (event.data as { text: string }).text;
-              scheduleTokenFlush();
-              break;
+      try {
+        const cancel = await streamDocumentEdit(
+          { message, documentContent, documentId },
+          (event) => {
+            if (isStale()) return;
 
-            case 'intent_token':
-              intentAccRef.current += (event.data as { text: string }).text;
-              scheduleTokenFlush();
-              break;
+            switch (event.type) {
+              case 'thinking_token':
+                thinkingAccRef.current += (event.data as { text: string }).text;
+                scheduleTokenFlush();
+                break;
 
-            case 'anchor_token':
-              anchorAccRef.current += (event.data as { text: string }).text;
-              scheduleTokenFlush();
-              break;
+              case 'intent_token':
+                intentAccRef.current += (event.data as { text: string }).text;
+                scheduleTokenFlush();
+                break;
 
-            case 'proposal_token':
-              proposalAccRef.current += (event.data as { text: string }).text;
-              scheduleTokenFlush();
-              break;
+              case 'anchor_token':
+                anchorAccRef.current += (event.data as { text: string }).text;
+                scheduleTokenFlush();
+                break;
 
-            // ── structured results ─────────────────────────────────────────
-            case 'intent': {
-              flushAndCancelTimer();
+              case 'proposal_token':
+                proposalAccRef.current += (event.data as { text: string }).text;
+                scheduleTokenFlush();
+                break;
 
-              // Freeze this step's raw output + thinking (persist for display)
-              const frozenIntentRaw = intentAccRef.current;
-              const frozenIntentThinking = thinkingAccRef.current;
-              // Reset accumulators for next step
-              thinkingAccRef.current = '';
-              intentAccRef.current = '';
-              setIntentRaw(frozenIntentRaw);
-              setIntentThinking(frozenIntentThinking);
-              setThinkingRaw('');
-              setIntent(event.data as AgentIntent);
-              setPhase('anchor');
-              break;
+              case 'intent': {
+                flushAndCancelTimer();
+
+                const frozenIntentRaw = intentAccRef.current;
+                const frozenIntentThinking = thinkingAccRef.current;
+                thinkingAccRef.current = '';
+                intentAccRef.current = '';
+
+                if (isStale()) return;
+
+                setIntentRaw(frozenIntentRaw);
+                setIntentThinking(frozenIntentThinking);
+                setThinkingRaw('');
+                setIntent(event.data as AgentIntent);
+                setPhase('anchor');
+                break;
+              }
+
+              case 'anchor': {
+                flushAndCancelTimer();
+
+                const frozenAnchorRaw = anchorAccRef.current;
+                const frozenAnchorThinking = thinkingAccRef.current;
+                thinkingAccRef.current = '';
+                anchorAccRef.current = '';
+
+                if (isStale()) return;
+
+                setAnchorRaw(frozenAnchorRaw);
+                setAnchorThinking(frozenAnchorThinking);
+                setThinkingRaw('');
+                setAnchor(event.data as AgentAnchor);
+                setPhase('proposal');
+                break;
+              }
+
+              case 'proposal': {
+                flushAndCancelTimer();
+
+                const frozenProposalRaw = proposalAccRef.current;
+                const frozenProposalThinking = thinkingAccRef.current;
+                thinkingAccRef.current = '';
+                proposalAccRef.current = '';
+
+                if (isStale()) return;
+
+                setProposalRaw(frozenProposalRaw);
+                setProposalThinking(frozenProposalThinking);
+                setThinkingRaw('');
+
+                const proposal = event.data as AgentProposal;
+                const suggestionId = `sug_${uuidv4().slice(0, 8)}`;
+                const applied = applyProposalToEditor(proposal, suggestionId);
+                setPendingProposals((prev) => [...prev, { ...proposal, suggestionId, applied }]);
+                setPhase('reviewing');
+                setIsStreaming(false);
+                isStreamingRef.current = false;
+                break;
+              }
+
+              case 'done':
+                if (!isStale()) {
+                  setIsStreaming(false);
+                }
+                isStreamingRef.current = false;
+                break;
+
+              case 'error': {
+                flushAndCancelTimer();
+                if (isStale()) return;
+
+                setThinkingRaw(thinkingAccRef.current);
+                setIntentRaw(intentAccRef.current);
+                setAnchorRaw(anchorAccRef.current);
+                setProposalRaw(proposalAccRef.current);
+                setErrorMessage((event.data as { message?: string }).message ?? '未知错误');
+                setPhase('error');
+                setIsStreaming(false);
+                isStreamingRef.current = false;
+                break;
+              }
             }
+          },
+          (err) => {
+            if (isStale()) return;
 
-            case 'anchor': {
-              flushAndCancelTimer();
+            setErrorMessage(err.message);
+            setPhase('error');
+            setIsStreaming(false);
+            isStreamingRef.current = false;
+          },
+        );
 
-              const frozenAnchorRaw = anchorAccRef.current;
-              const frozenAnchorThinking = thinkingAccRef.current;
-              thinkingAccRef.current = '';
-              anchorAccRef.current = '';
-              setAnchorRaw(frozenAnchorRaw);
-              setAnchorThinking(frozenAnchorThinking);
-              setThinkingRaw('');
-              setAnchor(event.data as AgentAnchor);
-              setPhase('proposal');
-              break;
-            }
+        if (isStale()) {
+          cancel();
+          return;
+        }
 
-            case 'proposal': {
-              flushAndCancelTimer();
+        cancelRef.current = cancel;
+      } catch (err: unknown) {
+        if (isStale()) return;
 
-              const frozenProposalRaw = proposalAccRef.current;
-              const frozenProposalThinking = thinkingAccRef.current;
-              thinkingAccRef.current = '';
-              proposalAccRef.current = '';
-              setProposalRaw(frozenProposalRaw);
-              setProposalThinking(frozenProposalThinking);
-              setThinkingRaw('');
-
-              const proposal = event.data as AgentProposal;
-              const suggestionId = `sug_${uuidv4().slice(0, 8)}`;
-              const applied = applyProposalToEditor(proposal, suggestionId);
-              setPendingProposals((prev) => [...prev, { ...proposal, suggestionId, applied }]);
-              setPhase('reviewing');
-              setIsStreaming(false);
-              break;
-            }
-
-            case 'done':
-              setIsStreaming(false);
-              break;
-
-            case 'error': {
-              // Flush any partial tokens before showing error
-              flushAndCancelTimer();
-              setThinkingRaw(thinkingAccRef.current);
-              setIntentRaw(intentAccRef.current);
-              setAnchorRaw(anchorAccRef.current);
-              setProposalRaw(proposalAccRef.current);
-              setErrorMessage((event.data as { message?: string }).message ?? '未知错误');
-              setPhase('error');
-              setIsStreaming(false);
-              break;
-            }
-          }
-        },
-        (err) => {
-          setErrorMessage(err.message);
-          setPhase('error');
-          setIsStreaming(false);
-        },
-      );
-
-      cancelRef.current = cancel;
+        const msg = err instanceof Error ? err.message : '请求失败';
+        setErrorMessage(msg);
+        setPhase('error');
+        setIsStreaming(false);
+        isStreamingRef.current = false;
+      }
     },
 
-    [editor, isStreaming, applyProposalToEditor, reset],
+    [editor, applyProposalToEditor, flushAndCancelTimer, scheduleTokenFlush],
   );
 
   const acceptProposal = useCallback(
