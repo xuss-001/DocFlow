@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import * as Y from 'yjs';
 
 import DocumentApi from '@/services/document';
@@ -19,6 +19,7 @@ export interface UseDocumentPermissionResult {
   isMounted: boolean;
   doc: Y.Doc | null;
   currentUser: CollaborationUser | null;
+  refreshPermission: () => Promise<void>;
 }
 
 export function useDocumentPermission(documentId: string): UseDocumentPermissionResult {
@@ -28,14 +29,17 @@ export function useDocumentPermission(documentId: string): UseDocumentPermission
   const [isMounted, setIsMounted] = useState(false);
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   const [currentUser, setCurrentUser] = useState<CollaborationUser | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const isFetchingRef = useRef(false);
 
-  useEffect(() => {
-    if (!documentId || typeof window === 'undefined') return;
+  const fetchPermission = useCallback(async () => {
+    if (!documentId || typeof window === 'undefined' || isFetchingRef.current) return;
 
-    async function init() {
-      setIsLoadingPermission(true);
-      setPermissionError(null);
+    isFetchingRef.current = true;
+    setIsLoadingPermission(true);
+    setPermissionError(null);
 
+    try {
       const { data, error } = await DocumentApi.GetDocumentPermissions(Number(documentId));
 
       if (error) {
@@ -53,6 +57,7 @@ export function useDocumentPermission(documentId: string): UseDocumentPermission
       }
 
       const permData = data.data;
+      const prevPermission = permissionData?.permission;
       setPermissionData(permData);
       setIsLoadingPermission(false);
 
@@ -62,18 +67,40 @@ export function useDocumentPermission(documentId: string): UseDocumentPermission
         return;
       }
 
-      setDoc(new Y.Doc());
-      setCurrentUser({
-        id: permData.userId.toString(),
-        name: permData.username,
-        color: getCursorColorByUserId(permData.userId.toString()),
-        avatar: permData.avatar,
-      });
+      if (!doc || prevPermission === 'NONE') {
+        setDoc(new Y.Doc());
+      }
+
+      if (!currentUser || currentUser.id !== permData.userId.toString()) {
+        setCurrentUser({
+          id: permData.userId.toString(),
+          name: permData.username,
+          color: getCursorColorByUserId(permData.userId.toString()),
+          avatar: permData.avatar,
+        });
+      }
+
       setIsMounted(true);
+    } finally {
+      isFetchingRef.current = false;
     }
+  }, [documentId, permissionData?.permission, doc, currentUser]);
 
-    init();
-  }, [documentId]);
+  const refreshPermission = useCallback(async () => {
+    setRefreshTrigger((prev) => prev + 1);
+  }, []);
 
-  return { permissionData, isLoadingPermission, permissionError, isMounted, doc, currentUser };
+  useEffect(() => {
+    fetchPermission();
+  }, [fetchPermission, refreshTrigger]);
+
+  return {
+    permissionData,
+    isLoadingPermission,
+    permissionError,
+    isMounted,
+    doc,
+    currentUser,
+    refreshPermission,
+  };
 }

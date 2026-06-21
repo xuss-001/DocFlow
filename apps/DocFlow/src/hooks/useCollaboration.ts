@@ -21,6 +21,8 @@ export interface UseCollaborationResult {
    * `true/false` = server-confirmed value from the `server:permission` stateless message.
    */
   serverReadOnly: boolean | null;
+  /** Latest permission value received via stateless message */
+  serverPermission: string | null;
 }
 
 export function useCollaboration(
@@ -28,12 +30,14 @@ export function useCollaboration(
   doc: Y.Doc | null,
   permissionData: DocumentPermissionData | null,
   currentUser: CollaborationUser | null,
+  onPermissionChange?: (readOnly: boolean, permission?: string) => void,
 ): UseCollaborationResult {
   const [provider, setProvider] = useState<HocuspocusProvider | null>(null);
   const [connectedUsers, setConnectedUsers] = useState<CollaborationUser[]>([]);
   const [isIndexedDBReady, setIsIndexedDBReady] = useState(false);
   const [isServerSynced, setIsServerSynced] = useState(false);
   const [serverReadOnly, setServerReadOnly] = useState<boolean | null>(null);
+  const [serverPermission, setServerPermission] = useState<string | null>(null);
 
   // Load local IndexedDB snapshot first so the WS diff is minimal.
   useEffect(() => {
@@ -81,10 +85,20 @@ export function useCollaboration(
       },
       onStateless: ({ payload }: { payload: string }) => {
         try {
-          const msg = JSON.parse(payload) as { type: string; readOnly: boolean };
+          const msg = JSON.parse(payload) as {
+            type: string;
+            readOnly: boolean;
+            permission?: string;
+          };
 
           if (msg.type === 'server:permission') {
             setServerReadOnly(!!msg.readOnly);
+
+            if (msg.permission) {
+              setServerPermission(msg.permission);
+            }
+
+            onPermissionChange?.(!!msg.readOnly, msg.permission);
           }
         } catch {
           // ignore unrecognised stateless messages
@@ -146,5 +160,6 @@ export function useCollaboration(
     isIndexedDBReady,
     isServerSynced,
     serverReadOnly,
+    serverPermission,
   };
 }

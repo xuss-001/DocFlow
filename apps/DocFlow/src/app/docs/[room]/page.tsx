@@ -64,8 +64,15 @@ export default function DocumentPage() {
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  const { permissionData, isLoadingPermission, permissionError, isMounted, doc, currentUser } =
-    useDocumentPermission(documentId);
+  const {
+    permissionData,
+    isLoadingPermission,
+    permissionError,
+    isMounted,
+    doc,
+    currentUser,
+    refreshPermission,
+  } = useDocumentPermission(documentId);
 
   const {
     provider,
@@ -74,19 +81,32 @@ export default function DocumentPage() {
     isIndexedDBReady,
     isServerSynced,
     serverReadOnly,
-  } = useCollaboration(documentId, doc, permissionData, currentUser);
+    serverPermission,
+  } = useCollaboration(documentId, doc, permissionData, currentUser, (readOnly, permission) => {
+    if (
+      permission === 'NONE' ||
+      (readOnly &&
+        permissionData?.permission !== 'VIEW' &&
+        permissionData?.permission !== 'COMMENT')
+    ) {
+      refreshPermission();
+    }
+  });
 
   /**
    * Authoritative read-only flag.
-   * Priority: forceReadOnly > serverReadOnly (server-confirmed) > HTTP fallback.
+   * Priority: forceReadOnly > serverReadOnly (server-confirmed) > serverPermission > HTTP fallback.
    * VIEW and COMMENT both lack edit permission on the backend, so both are treated
    * as read-only in the fallback.
    */
+  const effectivePermission = serverPermission ?? permissionData?.permission;
   const isReadOnly =
     forceReadOnly ||
     (serverReadOnly !== null
       ? serverReadOnly
-      : permissionData?.permission === 'VIEW' || permissionData?.permission === 'COMMENT');
+      : effectivePermission === 'VIEW' ||
+        effectivePermission === 'COMMENT' ||
+        effectivePermission === 'NONE');
 
   useEditorHistory({
     documentId,
@@ -241,7 +261,7 @@ export default function DocumentPage() {
     return <LoadingState title="正在加载文档权限..." />;
   }
 
-  if (permissionError || permissionData?.permission === 'NONE') {
+  if (permissionError || effectivePermission === 'NONE') {
     return (
       <NoPermission
         documentTitle={permissionData?.documentTitle}
