@@ -83,6 +83,16 @@ export default function DocumentPage() {
     serverReadOnly,
     serverPermission,
   } = useCollaboration(documentId, doc, permissionData, currentUser, (readOnly, permission) => {
+    if (editor && !editor.isDestroyed) {
+      const shouldBeReadOnly =
+        forceReadOnly ||
+        readOnly ||
+        permission === 'VIEW' ||
+        permission === 'COMMENT' ||
+        permission === 'NONE';
+      editor.setEditable(!shouldBeReadOnly, false);
+    }
+
     if (
       permission === 'NONE' ||
       (readOnly &&

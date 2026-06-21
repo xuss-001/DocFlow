@@ -19,7 +19,7 @@ export interface UseDocumentPermissionResult {
   isMounted: boolean;
   doc: Y.Doc | null;
   currentUser: CollaborationUser | null;
-  refreshPermission: () => Promise<void>;
+  refreshPermission: () => void;
 }
 
 export function useDocumentPermission(documentId: string): UseDocumentPermissionResult {
@@ -29,8 +29,17 @@ export function useDocumentPermission(documentId: string): UseDocumentPermission
   const [isMounted, setIsMounted] = useState(false);
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   const [currentUser, setCurrentUser] = useState<CollaborationUser | null>(null);
-  const [refreshTrigger, setRefreshTrigger] = useState(0);
   const isFetchingRef = useRef(false);
+  const docRef = useRef<Y.Doc | null>(null);
+  const currentUserRef = useRef<CollaborationUser | null>(null);
+
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   const fetchPermission = useCallback(async () => {
     if (!documentId || typeof window === 'undefined' || isFetchingRef.current) return;
@@ -57,42 +66,49 @@ export function useDocumentPermission(documentId: string): UseDocumentPermission
       }
 
       const permData = data.data;
-      const prevPermission = permissionData?.permission;
-      setPermissionData(permData);
-      setIsLoadingPermission(false);
 
-      if (permData.permission === 'NONE') {
+      setPermissionData((prev) => {
+        const prevPermission = prev?.permission;
+
+        if (permData.permission !== 'NONE') {
+          if (!docRef.current || prevPermission === 'NONE') {
+            const newDoc = new Y.Doc();
+            setDoc(newDoc);
+            docRef.current = newDoc;
+          }
+
+          if (
+            !currentUserRef.current ||
+            currentUserRef.current.id !== permData.userId.toString()
+          ) {
+            const newUser = {
+              id: permData.userId.toString(),
+              name: permData.username,
+              color: getCursorColorByUserId(permData.userId.toString()),
+              avatar: permData.avatar,
+            };
+            setCurrentUser(newUser);
+            currentUserRef.current = newUser;
+          }
+        }
+
         setIsMounted(true);
+        return permData;
+      });
 
-        return;
-      }
-
-      if (!doc || prevPermission === 'NONE') {
-        setDoc(new Y.Doc());
-      }
-
-      if (!currentUser || currentUser.id !== permData.userId.toString()) {
-        setCurrentUser({
-          id: permData.userId.toString(),
-          name: permData.username,
-          color: getCursorColorByUserId(permData.userId.toString()),
-          avatar: permData.avatar,
-        });
-      }
-
-      setIsMounted(true);
+      setIsLoadingPermission(false);
     } finally {
       isFetchingRef.current = false;
     }
-  }, [documentId, permissionData?.permission, doc, currentUser]);
+  }, [documentId]);
 
-  const refreshPermission = useCallback(async () => {
-    setRefreshTrigger((prev) => prev + 1);
-  }, []);
+  const refreshPermission = useCallback(() => {
+    fetchPermission();
+  }, [fetchPermission]);
 
   useEffect(() => {
     fetchPermission();
-  }, [fetchPermission, refreshTrigger]);
+  }, [fetchPermission]);
 
   return {
     permissionData,
