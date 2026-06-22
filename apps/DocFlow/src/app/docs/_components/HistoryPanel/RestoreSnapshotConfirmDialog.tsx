@@ -45,8 +45,8 @@ export function RestoreSnapshotConfirmDialog({
           <AlertDialogTitle>确认恢复快照？</AlertDialogTitle>
           <AlertDialogDescription className="sr-only">
             {hasOtherUsers
-              ? `当前有 ${otherUsers.length} 位用户正在编辑此文档，恢复快照后，当前文档内容将被快照内容覆盖，其他用户的更改可能会丢失。此操作不可撤销。`
-              : '恢复后，当前文档内容将被快照内容覆盖，此操作不可撤销。'}
+              ? `当前有 ${otherUsers.length} 位用户正在编辑此文档，恢复快照后，当前文档内容将被快照内容覆盖，其他用户也会同步看到恢复后的内容。可通过 Ctrl+Z 撤销恢复操作。`
+              : '恢复后，当前文档内容将被快照内容覆盖。可通过 Ctrl+Z 撤销恢复操作。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="py-4">
@@ -69,13 +69,13 @@ export function RestoreSnapshotConfirmDialog({
                 </div>
               </div>
               <p className="text-sm text-gray-700 dark:text-gray-300">
-                恢复快照后，当前文档内容将被快照内容覆盖，其他用户的更改可能会丢失。
-                此操作不可撤销。
+                恢复快照后，当前文档内容将被快照内容覆盖，其他用户也会同步看到恢复后的内容。
+                可通过 Ctrl+Z 撤销恢复操作，或从历史记录中回滚。
               </p>
             </>
           ) : (
             <p className="text-sm text-gray-700 dark:text-gray-300">
-              恢复后，当前文档内容将被快照内容覆盖，此操作不可撤销。
+              恢复后，当前文档内容将被快照内容覆盖。可通过 Ctrl+Z 撤销恢复操作，或从历史记录中回滚。
             </p>
           )}
         </div>

@@ -88,6 +88,8 @@ export function useEditorHistory({
       setIsRestoring(true);
 
       try {
+        await snapshotService.createSnapshot(doc, documentId, '恢复前自动保存');
+
         const success = await snapshotService.restoreSnapshot(doc, snapshotId);
 
         if (success) {
@@ -106,7 +108,7 @@ export function useEditorHistory({
         setIsRestoring(false);
       }
     },
-    [doc, refreshSnapshots],
+    [doc, documentId, refreshSnapshots],
   );
 
   const deleteSnapshot = useCallback(

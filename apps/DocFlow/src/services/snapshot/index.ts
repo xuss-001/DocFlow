@@ -175,12 +175,14 @@ export class SnapshotService {
         const content = newDoc.getXmlFragment('content');
         const targetContent = doc.getXmlFragment('content');
 
-        targetContent.delete(0, targetContent.length);
-        content.forEach((child) => {
-          if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
-            targetContent.push([child.clone()]);
-          }
-        });
+        doc.transact(() => {
+          targetContent.delete(0, targetContent.length);
+          content.forEach((child) => {
+            if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
+              targetContent.push([child.clone()]);
+            }
+          });
+        }, 'snapshot-restore');
 
         this.contentHashCache.set(snapshot.documentId, this.computeContentHash(doc));
 

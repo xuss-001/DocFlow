@@ -92,7 +92,7 @@ export default function HistoryPanel({
     setIsRestoring(null);
 
     if (success) {
-      toast.success('快照恢复成功');
+      toast.success('快照恢复成功，可通过 Ctrl+Z 撤销或从历史记录回滚');
       // setIsOpen(false);
     } else {
       toast.error('快照恢复失败');
