@@ -264,6 +264,36 @@ function VideoConferenceComponent(props: {
     };
   }, []);
 
+  const router = useRouter();
+  const handleOnLeave = React.useCallback(() => router.push('/'), [router]);
+  const handleError = React.useCallback((error: Error) => {
+    console.error('Room error:', error);
+    toast.error(`遇到错误: ${error.message}`);
+  }, []);
+  const handleDeviceError = React.useCallback((error: Error) => {
+    console.warn('Device error (non-critical):', error);
+  }, []);
+  const handleEncryptionError = React.useCallback((error: Error) => {
+    console.error('Encryption error:', error);
+    toast.error(`加密错误: ${error.message}`);
+  }, []);
+
+  const disconnectRoom = React.useCallback(async () => {
+    console.log('🔌 开始断开房间连接...');
+    try {
+      if (room.localParticipant) {
+        await room.localParticipant.setCameraEnabled(false);
+        await room.localParticipant.setMicrophoneEnabled(false);
+        await room.localParticipant.setScreenShareEnabled(false);
+        console.log('✅ 已禁用本地媒体轨道');
+      }
+      await room.disconnect();
+      console.log('✅ 已断开房间连接');
+    } catch (error) {
+      console.error('❌ 断开房间连接时出错:', error);
+    }
+  }, [room]);
+
   React.useEffect(() => {
     room.on(RoomEvent.Disconnected, handleOnLeave);
     room.on(RoomEvent.EncryptionError, handleEncryptionError);
@@ -277,7 +307,6 @@ function VideoConferenceComponent(props: {
           console.log('👤 User:', props.connectionDetails.userName);
           console.log('🏠 Room:', props.connectionDetails.roomName);
 
-          // 自动启用摄像头和麦克风
           room.localParticipant.setCameraEnabled(true).catch((error) => {
             console.warn('⚠️ Camera not available:', error.message);
           });
@@ -286,7 +315,6 @@ function VideoConferenceComponent(props: {
             console.warn('⚠️ Microphone not available:', error.message);
           });
 
-          // 设置用户头像
           if (props.connectionDetails.userAvatar) {
             console.log('🖼️ 设置用户头像:', props.connectionDetails.userAvatar);
             room.localParticipant.setMetadata(
@@ -309,12 +337,22 @@ function VideoConferenceComponent(props: {
         });
     }
 
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      disconnectRoom();
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
     return () => {
       room.off(RoomEvent.Disconnected, handleOnLeave);
       room.off(RoomEvent.EncryptionError, handleEncryptionError);
       room.off(RoomEvent.MediaDevicesError, handleDeviceError);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      disconnectRoom();
     };
-  }, [e2eeSetupComplete, room, props.connectionDetails]);
+  }, [e2eeSetupComplete, room, props.connectionDetails, disconnectRoom, handleOnLeave, handleEncryptionError, handleDeviceError, handleError, connectOptions]);
 
   const lowPowerMode = useLowCPUOptimizer(room);
 
@@ -325,22 +363,6 @@ function VideoConferenceComponent(props: {
     ],
     { onlySubscribed: false, room },
   );
-
-  const router = useRouter();
-  const handleOnLeave = React.useCallback(() => router.push('/'), [router]);
-  const handleError = React.useCallback((error: Error) => {
-    console.error('Room error:', error);
-    toast.error(`遇到错误: ${error.message}`);
-  }, []);
-  const handleDeviceError = React.useCallback((error: Error) => {
-    console.warn('Device error (non-critical):', error);
-    // 设备错误不弹窗，只在控制台记录
-    // 用户仍然可以继续使用其他可用的设备
-  }, []);
-  const handleEncryptionError = React.useCallback((error: Error) => {
-    console.error('Encryption error:', error);
-    toast.error(`加密错误: ${error.message}`);
-  }, []);
 
   React.useEffect(() => {
     if (lowPowerMode) {
