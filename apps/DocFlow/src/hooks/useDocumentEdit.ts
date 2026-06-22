@@ -210,10 +210,13 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
   const anchorAccRef = useRef('');
   const proposalAccRef = useRef('');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeRequestIdRef = useRef(0);
+  const pendingProposalsRef = useRef<PendingProposal[]>([]);
 
   const flushTokensToState = useCallback(() => {
     timerRef.current = null;
     if (!mountedRef.current) return;
+    if (activeRequestIdRef.current !== requestIdRef.current) return;
     setThinkingRaw(thinkingAccRef.current);
     setIntentRaw(intentAccRef.current);
     setAnchorRaw(anchorAccRef.current);
@@ -238,12 +241,24 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
     cancelRef.current?.();
     cancelRef.current = null;
     requestIdRef.current++;
+    activeRequestIdRef.current = 0;
     isStreamingRef.current = false;
     flushAndCancelTimer();
     thinkingAccRef.current = '';
     intentAccRef.current = '';
     anchorAccRef.current = '';
     proposalAccRef.current = '';
+
+    if (editor && pendingProposalsRef.current.length > 0) {
+      const chain = editor.chain().focus();
+      for (const p of pendingProposalsRef.current) {
+        chain.rejectAgentSuggestion(p.suggestionId);
+      }
+      chain.run();
+    }
+
+    pendingProposalsRef.current = [];
+
     if (mountedRef.current) {
       setPhase('idle');
       setIntent(null);
@@ -260,7 +275,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
       setErrorMessage(null);
       setIsStreaming(false);
     }
-  }, [flushAndCancelTimer]);
+  }, [editor, flushAndCancelTimer]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -270,8 +285,17 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
       cancelRef.current?.();
       cancelRef.current = null;
       flushAndCancelTimer();
+
+      if (editor && pendingProposalsRef.current.length > 0) {
+        const chain = editor.chain().focus();
+        for (const p of pendingProposalsRef.current) {
+          chain.rejectAgentSuggestion(p.suggestionId);
+        }
+        chain.run();
+        pendingProposalsRef.current = [];
+      }
     };
-  }, [flushAndCancelTimer]);
+  }, [editor, flushAndCancelTimer]);
 
   const applyProposalToEditor = useCallback(
     (proposal: AgentProposal, suggestionId: string): boolean => {
@@ -293,6 +317,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
       if (!editor || isStreamingRef.current) return;
 
       const reqId = ++requestIdRef.current;
+      activeRequestIdRef.current = reqId;
 
       cancelRef.current?.();
       cancelRef.current = null;
@@ -315,6 +340,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
       setAnchorRaw('');
       setProposalRaw('');
       setPendingProposals([]);
+      pendingProposalsRef.current = [];
       setErrorMessage(null);
       setIsStreaming(true);
 
@@ -322,6 +348,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
 
       const safeExit = () => {
         isStreamingRef.current = false;
+        activeRequestIdRef.current = 0;
         if (mountedRef.current) {
           setIsStreaming(false);
         }
@@ -409,10 +436,15 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
                 const proposal = event.data as AgentProposal;
                 const suggestionId = `sug_${uuidv4().slice(0, 8)}`;
                 const applied = applyProposalToEditor(proposal, suggestionId);
-                setPendingProposals((prev) => [...prev, { ...proposal, suggestionId, applied }]);
+                setPendingProposals((prev) => {
+                  const next = [...prev, { ...proposal, suggestionId, applied }];
+                  pendingProposalsRef.current = next;
+                  return next;
+                });
                 setPhase('reviewing');
                 setIsStreaming(false);
                 isStreamingRef.current = false;
+                activeRequestIdRef.current = 0;
                 break;
               }
 
@@ -421,6 +453,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
                   setIsStreaming(false);
                 }
                 isStreamingRef.current = false;
+                activeRequestIdRef.current = 0;
                 break;
 
               case 'error': {
@@ -435,6 +468,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
                 setPhase('error');
                 setIsStreaming(false);
                 isStreamingRef.current = false;
+                activeRequestIdRef.current = 0;
                 break;
               }
             }
@@ -449,6 +483,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
             setPhase('error');
             setIsStreaming(false);
             isStreamingRef.current = false;
+            activeRequestIdRef.current = 0;
           },
         );
 
@@ -470,6 +505,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
         setPhase('error');
         setIsStreaming(false);
         isStreamingRef.current = false;
+        activeRequestIdRef.current = 0;
       }
     },
 
@@ -483,6 +519,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
       editor.chain().focus().acceptAgentSuggestion(found.suggestionId).run();
       setPendingProposals((prev) => {
         const next = prev.filter((p) => p.proposalId !== proposalId);
+        pendingProposalsRef.current = next;
         if (next.length === 0) setPhase('idle');
 
         return next;
@@ -498,6 +535,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
       editor.chain().focus().rejectAgentSuggestion(found.suggestionId).run();
       setPendingProposals((prev) => {
         const next = prev.filter((p) => p.proposalId !== proposalId);
+        pendingProposalsRef.current = next;
         if (next.length === 0) setPhase('idle');
 
         return next;
@@ -513,6 +551,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
     for (const p of pendingProposals) chain.acceptAgentSuggestion(p.suggestionId);
     chain.run();
     setPendingProposals([]);
+    pendingProposalsRef.current = [];
     setPhase('idle');
   }, [editor, pendingProposals]);
 
@@ -523,6 +562,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
     for (const p of pendingProposals) chain.rejectAgentSuggestion(p.suggestionId);
     chain.run();
     setPendingProposals([]);
+    pendingProposalsRef.current = [];
     setPhase('idle');
   }, [editor, pendingProposals]);
 
