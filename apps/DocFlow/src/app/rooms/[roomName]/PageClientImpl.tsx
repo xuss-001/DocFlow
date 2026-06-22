@@ -21,6 +21,9 @@ import {
   TrackPublishDefaults,
   VideoCaptureOptions,
   Track,
+  LocalTrack,
+  LocalTrackPublication,
+  LocalParticipant,
 } from 'livekit-client';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -203,6 +206,7 @@ function VideoConferenceComponent(props: {
   const e2eeEnabled = !!(e2eePassphrase && worker);
 
   const [e2eeSetupComplete, setE2eeSetupComplete] = React.useState(false);
+  const localTracksRef = React.useRef<Map<string, LocalTrack>>(new Map());
 
   const roomOptions = React.useMemo((): RoomOptions => {
     let videoCodec: VideoCodec | undefined = props.options.codec ? props.options.codec : 'vp9';
@@ -278,26 +282,59 @@ function VideoConferenceComponent(props: {
     toast.error(`加密错误: ${error.message}`);
   }, []);
 
+  const stopAllLocalTracksSync = React.useCallback(() => {
+    console.log('🛑 同步停止所有本地媒体轨道...');
+    localTracksRef.current.forEach((track) => {
+      try {
+        track.stop();
+        console.log(`✅ 已停止轨道: ${track.source}`);
+      } catch (err) {
+        console.error(`❌ 停止轨道失败:`, err);
+      }
+    });
+    localTracksRef.current.clear();
+    console.log('✅ 所有本地媒体轨道已同步释放');
+  }, []);
+
   const disconnectRoom = React.useCallback(async () => {
     console.log('🔌 开始断开房间连接...');
     try {
-      if (room.localParticipant) {
-        await room.localParticipant.setCameraEnabled(false);
-        await room.localParticipant.setMicrophoneEnabled(false);
-        await room.localParticipant.setScreenShareEnabled(false);
-        console.log('✅ 已禁用本地媒体轨道');
-      }
+      stopAllLocalTracksSync();
       await room.disconnect();
       console.log('✅ 已断开房间连接');
     } catch (error) {
       console.error('❌ 断开房间连接时出错:', error);
     }
-  }, [room]);
+  }, [room, stopAllLocalTracksSync]);
+
+  const handleLocalTrackPublished = React.useCallback(
+    (publication: LocalTrackPublication, _participant: LocalParticipant) => {
+      const track = publication.track as LocalTrack | undefined;
+      if (track) {
+        console.log(`📡 本地轨道已发布: ${track.source}`);
+        localTracksRef.current.set(track.source.toString(), track);
+      }
+    },
+    [],
+  );
+
+  const handleLocalTrackUnpublished = React.useCallback(
+    (publication: LocalTrackPublication, _participant: LocalParticipant) => {
+      const track = publication.track as LocalTrack | undefined;
+      if (track) {
+        console.log(`📡 本地轨道已取消发布: ${track.source}`);
+        localTracksRef.current.delete(track.source.toString());
+      }
+    },
+    [],
+  );
 
   React.useEffect(() => {
     room.on(RoomEvent.Disconnected, handleOnLeave);
     room.on(RoomEvent.EncryptionError, handleEncryptionError);
     room.on(RoomEvent.MediaDevicesError, handleDeviceError);
+    room.on(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
+    room.on(RoomEvent.LocalTrackUnpublished, handleLocalTrackUnpublished);
 
     if (e2eeSetupComplete) {
       room
@@ -337,10 +374,8 @@ function VideoConferenceComponent(props: {
         });
     }
 
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      disconnectRoom();
-      e.preventDefault();
-      e.returnValue = '';
+    const handleBeforeUnload = () => {
+      stopAllLocalTracksSync();
     };
 
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -349,10 +384,13 @@ function VideoConferenceComponent(props: {
       room.off(RoomEvent.Disconnected, handleOnLeave);
       room.off(RoomEvent.EncryptionError, handleEncryptionError);
       room.off(RoomEvent.MediaDevicesError, handleDeviceError);
+      room.off(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
+      room.off(RoomEvent.LocalTrackUnpublished, handleLocalTrackUnpublished);
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      disconnectRoom();
+      stopAllLocalTracksSync();
+      room.disconnect().catch((err) => console.error('异步断开连接失败:', err));
     };
-  }, [e2eeSetupComplete, room, props.connectionDetails, disconnectRoom, handleOnLeave, handleEncryptionError, handleDeviceError, handleError, connectOptions]);
+  }, [e2eeSetupComplete, room, props.connectionDetails, handleOnLeave, handleEncryptionError, handleDeviceError, handleError, connectOptions, handleLocalTrackPublished, handleLocalTrackUnpublished, stopAllLocalTracksSync]);
 
   const lowPowerMode = useLowCPUOptimizer(room);
 
