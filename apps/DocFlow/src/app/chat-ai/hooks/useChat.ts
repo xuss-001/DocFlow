@@ -143,6 +143,22 @@ export function useChat(): UseChatResult {
 
       const isStale = () => !mountedRef.current || requestIdRef.current !== reqId;
 
+      const safeExit = (resetMessages = true) => {
+        statusRef.current = 'idle';
+        if (mountedRef.current) {
+          setStatus('idle');
+          if (resetMessages) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMessage.id
+                  ? { ...m, isStreaming: false, content: m.content || '已终止' }
+                  : m,
+              ),
+            );
+          }
+        }
+      };
+
       // 构建请求参数（只发送后端当前支持的字段）
       // 新会话时不发送 conversation_id，让后端自动创建
       const requestData = {
@@ -291,7 +307,10 @@ export function useChat(): UseChatResult {
             }
           },
           (err) => {
-            if (isStale()) return;
+            if (isStale()) {
+              safeExit();
+              return;
+            }
 
             console.error('SSE 错误:', err);
             flushBuffer();
@@ -322,14 +341,21 @@ export function useChat(): UseChatResult {
 
         if (isStale()) {
           cancel();
+          safeExit();
           return;
         }
 
         cancelFnRef.current = cancel;
       } catch (err: any) {
         // 如果是取消请求导致的错误，直接忽略
-        if (err.name === 'AbortError') return;
-        if (isStale()) return;
+        if (err.name === 'AbortError') {
+          safeExit();
+          return;
+        }
+        if (isStale()) {
+          safeExit();
+          return;
+        }
 
         const errorMsg = String(err);
         setError(errorMsg);

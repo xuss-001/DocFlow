@@ -320,6 +320,13 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
 
       const isStale = () => !mountedRef.current || requestIdRef.current !== reqId;
 
+      const safeExit = () => {
+        isStreamingRef.current = false;
+        if (mountedRef.current) {
+          setIsStreaming(false);
+        }
+      };
+
       const documentContent = editor.getJSON() as Record<string, unknown>;
 
       try {
@@ -433,7 +440,10 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
             }
           },
           (err) => {
-            if (isStale()) return;
+            if (isStale()) {
+              safeExit();
+              return;
+            }
 
             setErrorMessage(err.message);
             setPhase('error');
@@ -444,12 +454,16 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
 
         if (isStale()) {
           cancel();
+          safeExit();
           return;
         }
 
         cancelRef.current = cancel;
       } catch (err: unknown) {
-        if (isStale()) return;
+        if (isStale()) {
+          safeExit();
+          return;
+        }
 
         const msg = err instanceof Error ? err.message : '请求失败';
         setErrorMessage(msg);
