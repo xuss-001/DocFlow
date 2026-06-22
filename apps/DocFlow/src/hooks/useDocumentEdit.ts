@@ -212,6 +212,7 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRequestIdRef = useRef(0);
   const pendingProposalsRef = useRef<PendingProposal[]>([]);
+  const proposalsBusyRef = useRef(false);
 
   const flushTokensToState = useCallback(() => {
     timerRef.current = null;
@@ -514,57 +515,105 @@ export function useDocumentEdit(editor: Editor | null): UseDocumentEditReturn {
 
   const acceptProposal = useCallback(
     (proposalId: string) => {
-      const found = pendingProposals.find((p) => p.proposalId === proposalId);
-      if (!found || !editor) return;
-      editor.chain().focus().acceptAgentSuggestion(found.suggestionId).run();
-      setPendingProposals((prev) => {
-        const next = prev.filter((p) => p.proposalId !== proposalId);
-        pendingProposalsRef.current = next;
-        if (next.length === 0) setPhase('idle');
+      if (!editor) return;
+      if (proposalsBusyRef.current) return;
 
-        return next;
-      });
+      proposalsBusyRef.current = true;
+
+      try {
+        setPendingProposals((prev) => {
+          const idx = prev.findIndex((p) => p.proposalId === proposalId);
+          if (idx === -1) return prev;
+
+          const found = prev[idx];
+          if (found) {
+            editor.commands.acceptAgentSuggestion(found.suggestionId);
+          }
+
+          const next = prev.filter((p) => p.proposalId !== proposalId);
+          pendingProposalsRef.current = next;
+          if (next.length === 0) setPhase('idle');
+
+          return next;
+        });
+      } finally {
+        proposalsBusyRef.current = false;
+      }
     },
-    [editor, pendingProposals],
+    [editor],
   );
 
   const rejectProposal = useCallback(
     (proposalId: string) => {
-      const found = pendingProposals.find((p) => p.proposalId === proposalId);
-      if (!found || !editor) return;
-      editor.chain().focus().rejectAgentSuggestion(found.suggestionId).run();
-      setPendingProposals((prev) => {
-        const next = prev.filter((p) => p.proposalId !== proposalId);
-        pendingProposalsRef.current = next;
-        if (next.length === 0) setPhase('idle');
+      if (!editor) return;
+      if (proposalsBusyRef.current) return;
 
-        return next;
-      });
+      proposalsBusyRef.current = true;
+
+      try {
+        setPendingProposals((prev) => {
+          const idx = prev.findIndex((p) => p.proposalId === proposalId);
+          if (idx === -1) return prev;
+
+          const found = prev[idx];
+          if (found) {
+            editor.commands.rejectAgentSuggestion(found.suggestionId);
+          }
+
+          const next = prev.filter((p) => p.proposalId !== proposalId);
+          pendingProposalsRef.current = next;
+          if (next.length === 0) setPhase('idle');
+
+          return next;
+        });
+      } finally {
+        proposalsBusyRef.current = false;
+      }
     },
-    [editor, pendingProposals],
+    [editor],
   );
 
   const acceptAll = useCallback(() => {
     if (!editor) return;
+    if (proposalsBusyRef.current) return;
+    if (pendingProposalsRef.current.length === 0) return;
 
-    const chain = editor.chain().focus();
-    for (const p of pendingProposals) chain.acceptAgentSuggestion(p.suggestionId);
-    chain.run();
-    setPendingProposals([]);
-    pendingProposalsRef.current = [];
-    setPhase('idle');
-  }, [editor, pendingProposals]);
+    proposalsBusyRef.current = true;
+
+    try {
+      const chain = editor.chain().focus();
+      for (const p of pendingProposalsRef.current) {
+        chain.acceptAgentSuggestion(p.suggestionId);
+      }
+      chain.run();
+      pendingProposalsRef.current = [];
+      setPendingProposals([]);
+      setPhase('idle');
+    } finally {
+      proposalsBusyRef.current = false;
+    }
+  }, [editor]);
 
   const rejectAll = useCallback(() => {
     if (!editor) return;
+    if (proposalsBusyRef.current) return;
+    if (pendingProposalsRef.current.length === 0) return;
 
-    const chain = editor.chain().focus();
-    for (const p of pendingProposals) chain.rejectAgentSuggestion(p.suggestionId);
-    chain.run();
-    setPendingProposals([]);
-    pendingProposalsRef.current = [];
-    setPhase('idle');
-  }, [editor, pendingProposals]);
+    proposalsBusyRef.current = true;
+
+    try {
+      const chain = editor.chain().focus();
+      for (const p of pendingProposalsRef.current) {
+        chain.rejectAgentSuggestion(p.suggestionId);
+      }
+      chain.run();
+      pendingProposalsRef.current = [];
+      setPendingProposals([]);
+      setPhase('idle');
+    } finally {
+      proposalsBusyRef.current = false;
+    }
+  }, [editor]);
 
   return {
     phase,
