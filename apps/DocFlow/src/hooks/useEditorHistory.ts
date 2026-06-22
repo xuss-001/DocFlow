@@ -97,26 +97,16 @@ export function useEditorHistory({
         preRestoreSnapshotRef.current = Y.encodeStateAsUpdate(doc);
         doc.gc = prevGc;
 
-        if (provider) {
-          provider.disconnect();
+        const success = await snapshotService.restoreSnapshot(doc, snapshotId);
+
+        if (success) {
+          hasContentChangedRef.current = false;
+          lastSnapshotTimeRef.current = Date.now();
+
+          await refreshSnapshots();
         }
 
-        try {
-          const success = await snapshotService.restoreSnapshot(doc, snapshotId);
-
-          if (success) {
-            hasContentChangedRef.current = false;
-            lastSnapshotTimeRef.current = Date.now();
-
-            await refreshSnapshots();
-          }
-
-          return success;
-        } finally {
-          if (provider) {
-            provider.connect();
-          }
-        }
+        return success;
       } catch {
         toast.error('恢复快照失败');
 
@@ -125,7 +115,7 @@ export function useEditorHistory({
         setIsRestoring(false);
       }
     },
-    [doc, provider, refreshSnapshots],
+    [doc, refreshSnapshots],
   );
 
   const deleteSnapshot = useCallback(

@@ -45,7 +45,7 @@ export function RestoreSnapshotConfirmDialog({
           <AlertDialogTitle>确认恢复快照？</AlertDialogTitle>
           <AlertDialogDescription className="sr-only">
             {hasOtherUsers
-              ? `当前有 ${otherUsers.length} 位用户正在编辑此文档，恢复快照后，当前文档内容将被快照内容覆盖，其他用户也会同步看到恢复后的内容。可通过 Ctrl+Z 撤销恢复操作。`
+              ? `当前有 ${otherUsers.length} 位用户正在编辑此文档，恢复快照后，文档将回退到快照时的状态，所有协作者都会同步看到更新。如果有人正在编辑，他们的改动会自动合并。可通过 Ctrl+Z 撤销恢复操作。`
               : '恢复后，当前文档内容将被快照内容覆盖。可通过 Ctrl+Z 撤销恢复操作。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
