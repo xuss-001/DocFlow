@@ -26,7 +26,6 @@ export interface DocumentActionsProps {
   documentId?: string;
   documentTitle: string;
   doc?: Y.Doc;
-  provider?: HocuspocusProvider | null;
   connectedUsers?: CollaborationUser[];
   currentUser?: CollaborationUser | null;
 }

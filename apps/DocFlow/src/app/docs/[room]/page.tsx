@@ -91,7 +91,6 @@ export default function DocumentPage() {
   useEditorHistory({
     documentId,
     doc,
-    provider,
     autoSnapshot: true,
     autoSnapshotInterval: 300000,
     snapshotOnUnmount: true,
