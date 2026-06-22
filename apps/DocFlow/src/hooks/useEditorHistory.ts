@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import * as Y from 'yjs';
+import { HocuspocusProvider } from '@hocuspocus/provider';
 import { toast } from 'sonner';
 
 import { snapshotService, Snapshot } from '@/services/snapshot';
@@ -7,6 +8,7 @@ import { snapshotService, Snapshot } from '@/services/snapshot';
 interface UseEditorHistoryOptions {
   documentId: string;
   doc: Y.Doc | null;
+  provider: HocuspocusProvider | null;
   autoSnapshot?: boolean;
   autoSnapshotInterval?: number;
   snapshotOnUnmount?: boolean;
@@ -26,6 +28,7 @@ interface UseEditorHistoryReturn {
 export function useEditorHistory({
   documentId,
   doc,
+  provider,
   autoSnapshot = false,
   autoSnapshotInterval = 300000,
   snapshotOnUnmount = false,
@@ -35,6 +38,7 @@ export function useEditorHistory({
   const [isRestoring, setIsRestoring] = useState(false);
   const hasContentChangedRef = useRef(false);
   const lastSnapshotTimeRef = useRef<number>(Date.now());
+  const preRestoreSnapshotRef = useRef<Uint8Array | null>(null);
 
   const refreshSnapshots = useCallback(async () => {
     if (!documentId) return;
@@ -88,18 +92,31 @@ export function useEditorHistory({
       setIsRestoring(true);
 
       try {
-        await snapshotService.createSnapshot(doc, documentId, '恢复前自动保存');
+        const prevGc = doc.gc;
+        doc.gc = false;
+        preRestoreSnapshotRef.current = Y.encodeStateAsUpdate(doc);
+        doc.gc = prevGc;
 
-        const success = await snapshotService.restoreSnapshot(doc, snapshotId);
-
-        if (success) {
-          hasContentChangedRef.current = false;
-          lastSnapshotTimeRef.current = Date.now();
-
-          await refreshSnapshots();
+        if (provider) {
+          provider.disconnect();
         }
 
-        return success;
+        try {
+          const success = await snapshotService.restoreSnapshot(doc, snapshotId);
+
+          if (success) {
+            hasContentChangedRef.current = false;
+            lastSnapshotTimeRef.current = Date.now();
+
+            await refreshSnapshots();
+          }
+
+          return success;
+        } finally {
+          if (provider) {
+            provider.connect();
+          }
+        }
       } catch {
         toast.error('恢复快照失败');
 
@@ -108,7 +125,7 @@ export function useEditorHistory({
         setIsRestoring(false);
       }
     },
-    [doc, documentId, refreshSnapshots],
+    [doc, provider, refreshSnapshots],
   );
 
   const deleteSnapshot = useCallback(

@@ -32,6 +32,7 @@ export function DocumentActions({
   documentId,
   documentTitle,
   doc,
+  provider,
   connectedUsers,
   currentUser,
 }: DocumentActionsProps) {
@@ -158,6 +159,7 @@ export function DocumentActions({
           <HistoryPanel
             documentId={documentId}
             doc={doc}
+            provider={provider ?? null}
             connectedUsers={connectedUsers}
             currentUser={currentUser}
           />

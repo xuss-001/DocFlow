@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
 import * as Y from 'yjs';
+import { HocuspocusProvider } from '@hocuspocus/provider';
 
 import { CreateSnapshotDialog } from './CreateSnapshotDialog';
 import { ClearSnapshotsConfirmDialog } from './ClearSnapshotsConfirmDialog';
@@ -34,6 +35,7 @@ interface CollaborationUser {
 interface HistoryPanelProps {
   documentId: string;
   doc: Y.Doc;
+  provider: HocuspocusProvider | null;
   connectedUsers?: CollaborationUser[];
   currentUser?: CollaborationUser | null;
 }
@@ -41,6 +43,7 @@ interface HistoryPanelProps {
 export default function HistoryPanel({
   documentId,
   doc,
+  provider,
   connectedUsers = [],
   currentUser,
 }: HistoryPanelProps) {
@@ -59,6 +62,7 @@ export default function HistoryPanel({
     useEditorHistory({
       documentId,
       doc,
+      provider,
     });
 
   const handleCreateSnapshot = async () => {

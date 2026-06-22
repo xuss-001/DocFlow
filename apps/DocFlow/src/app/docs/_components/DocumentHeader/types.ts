@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
+import type { HocuspocusProvider } from '@hocuspocus/provider';
 
 export interface CollaborationUser {
   id: string;
@@ -11,7 +12,7 @@ export interface CollaborationUser {
 export type ExportAction = 'copy' | 'pdf' | 'docx' | 'blog';
 
 export interface DocumentHeaderProps {
-  provider?: unknown;
+  provider?: HocuspocusProvider | null;
   connectedUsers?: CollaborationUser[];
   currentUser?: CollaborationUser | null;
   documentId?: string;
@@ -25,6 +26,7 @@ export interface DocumentActionsProps {
   documentId?: string;
   documentTitle: string;
   doc?: Y.Doc;
+  provider?: HocuspocusProvider | null;
   connectedUsers?: CollaborationUser[];
   currentUser?: CollaborationUser | null;
 }

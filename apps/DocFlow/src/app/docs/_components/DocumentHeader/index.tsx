@@ -59,6 +59,7 @@ export default function DocumentHeader({
             documentId={documentId}
             documentTitle={displayTitle}
             doc={doc}
+            provider={provider}
             connectedUsers={connectedUsers}
             currentUser={currentUser}
           />
