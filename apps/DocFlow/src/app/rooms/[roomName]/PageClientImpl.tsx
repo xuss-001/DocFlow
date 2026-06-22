@@ -268,20 +268,6 @@ function VideoConferenceComponent(props: {
     };
   }, []);
 
-  const router = useRouter();
-  const handleOnLeave = React.useCallback(() => router.push('/'), [router]);
-  const handleError = React.useCallback((error: Error) => {
-    console.error('Room error:', error);
-    toast.error(`遇到错误: ${error.message}`);
-  }, []);
-  const handleDeviceError = React.useCallback((error: Error) => {
-    console.warn('Device error (non-critical):', error);
-  }, []);
-  const handleEncryptionError = React.useCallback((error: Error) => {
-    console.error('Encryption error:', error);
-    toast.error(`加密错误: ${error.message}`);
-  }, []);
-
   const stopAllLocalTracksSync = React.useCallback(() => {
     console.log('🛑 同步停止所有本地媒体轨道...');
     localTracksRef.current.forEach((track) => {
@@ -296,16 +282,22 @@ function VideoConferenceComponent(props: {
     console.log('✅ 所有本地媒体轨道已同步释放');
   }, []);
 
-  const disconnectRoom = React.useCallback(async () => {
-    console.log('🔌 开始断开房间连接...');
-    try {
-      stopAllLocalTracksSync();
-      await room.disconnect();
-      console.log('✅ 已断开房间连接');
-    } catch (error) {
-      console.error('❌ 断开房间连接时出错:', error);
-    }
-  }, [room, stopAllLocalTracksSync]);
+  const router = useRouter();
+  const handleOnLeave = React.useCallback(() => {
+    stopAllLocalTracksSync();
+    router.push('/');
+  }, [router, stopAllLocalTracksSync]);
+  const handleError = React.useCallback((error: Error) => {
+    console.error('Room error:', error);
+    toast.error(`遇到错误: ${error.message}`);
+  }, []);
+  const handleDeviceError = React.useCallback((error: Error) => {
+    console.warn('Device error (non-critical):', error);
+  }, []);
+  const handleEncryptionError = React.useCallback((error: Error) => {
+    console.error('Encryption error:', error);
+    toast.error(`加密错误: ${error.message}`);
+  }, []);
 
   const handleLocalTrackPublished = React.useCallback(
     (publication: LocalTrackPublication, _participant: LocalParticipant) => {
@@ -330,49 +322,65 @@ function VideoConferenceComponent(props: {
   );
 
   React.useEffect(() => {
+    room.off(RoomEvent.Disconnected, handleOnLeave);
+    room.off(RoomEvent.EncryptionError, handleEncryptionError);
+    room.off(RoomEvent.MediaDevicesError, handleDeviceError);
+    room.off(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
+    room.off(RoomEvent.LocalTrackUnpublished, handleLocalTrackUnpublished);
+
     room.on(RoomEvent.Disconnected, handleOnLeave);
     room.on(RoomEvent.EncryptionError, handleEncryptionError);
     room.on(RoomEvent.MediaDevicesError, handleDeviceError);
     room.on(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
     room.on(RoomEvent.LocalTrackUnpublished, handleLocalTrackUnpublished);
 
-    if (e2eeSetupComplete) {
-      room
-        .connect(props.connectionDetails.url, props.connectionDetails.token, connectOptions)
-        .then(() => {
-          console.log('✅ Connected to room successfully');
-          console.log('👤 User:', props.connectionDetails.userName);
-          console.log('🏠 Room:', props.connectionDetails.roomName);
+    return () => {
+      room.off(RoomEvent.Disconnected, handleOnLeave);
+      room.off(RoomEvent.EncryptionError, handleEncryptionError);
+      room.off(RoomEvent.MediaDevicesError, handleDeviceError);
+      room.off(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
+      room.off(RoomEvent.LocalTrackUnpublished, handleLocalTrackUnpublished);
+    };
+  }, [room, handleOnLeave, handleEncryptionError, handleDeviceError, handleLocalTrackPublished, handleLocalTrackUnpublished]);
 
-          room.localParticipant.setCameraEnabled(true).catch((error) => {
-            console.warn('⚠️ Camera not available:', error.message);
-          });
+  React.useEffect(() => {
+    if (!e2eeSetupComplete) return;
 
-          room.localParticipant.setMicrophoneEnabled(true).catch((error) => {
-            console.warn('⚠️ Microphone not available:', error.message);
-          });
+    room
+      .connect(props.connectionDetails.url, props.connectionDetails.token, connectOptions)
+      .then(() => {
+        console.log('✅ Connected to room successfully');
+        console.log('👤 User:', props.connectionDetails.userName);
+        console.log('🏠 Room:', props.connectionDetails.roomName);
 
-          if (props.connectionDetails.userAvatar) {
-            console.log('🖼️ 设置用户头像:', props.connectionDetails.userAvatar);
-            room.localParticipant.setMetadata(
-              JSON.stringify({
-                avatar: props.connectionDetails.userAvatar,
-              }),
-            );
-          } else {
-            console.log('🖼️ 设置用户头像:', props.connectionDetails.userAvatar);
-            room.localParticipant.setMetadata(
-              JSON.stringify({
-                avatar: '/placeholder-image.jpg',
-              }),
-            );
-          }
-        })
-        .catch((error) => {
-          console.error('❌ Connection error:', error);
-          handleError(error);
+        room.localParticipant.setCameraEnabled(true).catch((error) => {
+          console.warn('⚠️ Camera not available:', error.message);
         });
-    }
+
+        room.localParticipant.setMicrophoneEnabled(true).catch((error) => {
+          console.warn('⚠️ Microphone not available:', error.message);
+        });
+
+        if (props.connectionDetails.userAvatar) {
+          console.log('🖼️ 设置用户头像:', props.connectionDetails.userAvatar);
+          room.localParticipant.setMetadata(
+            JSON.stringify({
+              avatar: props.connectionDetails.userAvatar,
+            }),
+          );
+        } else {
+          console.log('🖼️ 设置用户头像:', props.connectionDetails.userAvatar);
+          room.localParticipant.setMetadata(
+            JSON.stringify({
+              avatar: '/placeholder-image.jpg',
+            }),
+          );
+        }
+      })
+      .catch((error) => {
+        console.error('❌ Connection error:', error);
+        handleError(error);
+      });
 
     const handleBeforeUnload = () => {
       stopAllLocalTracksSync();
@@ -381,16 +389,11 @@ function VideoConferenceComponent(props: {
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
-      room.off(RoomEvent.Disconnected, handleOnLeave);
-      room.off(RoomEvent.EncryptionError, handleEncryptionError);
-      room.off(RoomEvent.MediaDevicesError, handleDeviceError);
-      room.off(RoomEvent.LocalTrackPublished, handleLocalTrackPublished);
-      room.off(RoomEvent.LocalTrackUnpublished, handleLocalTrackUnpublished);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       stopAllLocalTracksSync();
       room.disconnect().catch((err) => console.error('异步断开连接失败:', err));
     };
-  }, [e2eeSetupComplete, room, props.connectionDetails, handleOnLeave, handleEncryptionError, handleDeviceError, handleError, connectOptions, handleLocalTrackPublished, handleLocalTrackUnpublished, stopAllLocalTracksSync]);
+  }, [e2eeSetupComplete, room, props.connectionDetails, connectOptions, handleError, stopAllLocalTracksSync]);
 
   const lowPowerMode = useLowCPUOptimizer(room);
 
